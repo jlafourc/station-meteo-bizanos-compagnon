@@ -10,7 +10,7 @@ if (/^[\w-]{43}$/.test(sessionCode)) {
   byId('code').closest('label').hidden = true;
   show('Code de session chargé depuis le QR.');
 }
-let command, status;
+let command, status, submitted = false;
 
 async function readStatus() {
   const view = await status.readValue();
@@ -33,7 +33,8 @@ byId('connect').onclick = async () => {
     device.addEventListener('gattserverdisconnected', () => {
       form.hidden = true;
       form.style.display = 'none';
-      show('Station déconnectée.');
+      show(submitted ? 'Bluetooth interrompu après l’envoi. Vérifie le réseau du Pi pour connaître le résultat.'
+        : 'Station déconnectée.');
     });
     const connection = await device.gatt.connect();
     step = 'Ouverture du service Bizanos';
@@ -80,6 +81,7 @@ form.onsubmit = async event => {
       const chunk = packet.slice(i, i + 19);
       await command.writeValueWithResponse(Uint8Array.of(i === 0 ? 0 : i + 19 >= packet.length ? 2 : 1, ...chunk));
     }
+    submitted = true;
     byId('password').value = '';
     byId('code').value = '';
     show('Connexion Wi-Fi en cours…');
@@ -94,7 +96,7 @@ form.onsubmit = async event => {
     }
     show('Le Pi n’a pas encore confirmé la connexion.');
   } catch (error) {
-    show(error.message === 'code' ? 'Vérifie le code de session.' : error.message === 'ssid'
+    show(submitted ? 'Demande envoyée. Le résultat n’a pas pu être lu via Bluetooth.' : error.message === 'code' ? 'Vérifie le code de session.' : error.message === 'ssid'
       ? 'Le nom du réseau dépasse 32 octets.' : 'Transmission refusée. Vérifie le code et la session Bluetooth.');
   } finally {
     button.disabled = false;
