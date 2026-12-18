@@ -193,8 +193,14 @@ form.onsubmit = async event => {
     byId('code').value = '';
     show('Connexion Wi-Fi en cours…');
     for (let attempt = 0; attempt < 60; attempt++) {
-      const [, , state] = await readStatus();
-      if (state !== 'busy') {
+      let state;
+      try {
+        if (!station.gatt.connected) await openStation();
+        [, , state] = await readStatus();
+      } catch {
+        show('Demande envoyée. Reconnexion Bluetooth pour lire le résultat…');
+      }
+      if (state && state !== 'busy') {
         show({ok: 'Le Pi est connecté au nouveau réseau.', 'test-ok': 'Transmission vérifiée en mode essai.',
           failed: 'Le Pi n’a pas pu appliquer le nouveau réseau.'}[state] || 'Résultat indisponible.');
         form.hidden = true;
