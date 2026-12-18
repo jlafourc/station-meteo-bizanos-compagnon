@@ -3,6 +3,13 @@ const uuid = number => serviceId.replace('b000-', 'b00' + number + '-');
 const byId = id => document.getElementById(id);
 const show = text => { byId('status').textContent = text; };
 const form = byId('wifi');
+const sessionCode = new URLSearchParams(location.hash.slice(1)).get('code') || '';
+if (location.hash) history.replaceState(null, '', location.pathname + location.search);
+if (/^[\w-]{43}$/.test(sessionCode)) {
+  byId('code').value = sessionCode;
+  byId('code').closest('label').hidden = true;
+  show('Code de session chargé depuis le QR.');
+}
 let command, status;
 
 async function readStatus() {
