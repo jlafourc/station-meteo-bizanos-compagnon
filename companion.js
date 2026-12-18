@@ -11,6 +11,90 @@ if (/^[\w-]{43}$/.test(sessionCode)) {
   show('Code de session chargé depuis le QR.');
 }
 let command, status, submitted = false;
+let cameraStream;
+const video = byId('camera');
+const requestQR = byId('request-qr');
+const scan = byId('scan');
+const closeCamera = byId('stop-scan');
+
+function stopCamera() {
+  cameraStream?.getTracks().forEach(track => track.stop());
+  cameraStream = undefined;
+  video.srcObject = null;
+  video.hidden = true;
+  closeCamera.hidden = true;
+}
+
+closeCamera.onclick = stopCamera;
+window.addEventListener('pagehide', stopCamera);
+
+function showForm() {
+  form.hidden = false;
+  form.style.display = 'grid';
+}
+
+function offerScan() {
+  scan.hidden = false;
+  show('Pointe la caméra vers le QR de la station.');
+}
+
+requestQR.onclick = async () => {
+  requestQR.disabled = true;
+  try {
+    await command.writeValueWithResponse(Uint8Array.of(3));
+    show('Affichage du QR sur la station…');
+    for (let attempt = 0; attempt < 25; attempt++) {
+      const [, , state] = await readStatus();
+      if (state === 'ready') {
+        requestQR.hidden = true;
+        offerScan();
+        return;
+      }
+      if (state !== 'qr') break;
+      await new Promise(resolve => setTimeout(resolve, 500));
+    }
+    show('Le Pi n’a pas confirmé l’affichage du QR.');
+  } catch {
+    show('Impossible de demander le QR. Reconnecte la station.');
+  } finally {
+    requestQR.disabled = false;
+  }
+};
+
+scan.onclick = async () => {
+  scan.disabled = true;
+  try {
+    if (!window.BarcodeDetector || !(await BarcodeDetector.getSupportedFormats()).includes('qr_code')) {
+      show('La lecture des QR n’est pas disponible dans ce navigateur.');
+      return;
+    }
+    const detector = new BarcodeDetector({formats: ['qr_code']});
+    const stream = await navigator.mediaDevices.getUserMedia({video: {facingMode: {ideal: 'environment'}}, audio: false});
+    cameraStream = stream;
+    video.srcObject = stream;
+    video.hidden = false;
+    closeCamera.hidden = false;
+    await video.play();
+    while (cameraStream === stream) {
+      const codes = video.readyState >= 2 ? await detector.detect(video) : [];
+      const match = codes.map(code => /^bizanos:v1:([\w-]{43})$/.exec(code.rawValue)).find(Boolean);
+      if (match) {
+        byId('code').value = match[1];
+        byId('code').closest('label').hidden = true;
+        scan.hidden = true;
+        showForm();
+        show('QR lu. Saisis le nouveau réseau Wi-Fi.');
+        break;
+      }
+      await new Promise(resolve => setTimeout(resolve, 200));
+    }
+  } catch (error) {
+    show('Caméra ou lecture du QR indisponible : ' + error.message);
+  } finally {
+    stopCamera();
+    scan.disabled = false;
+  }
+};
 
 async function readStatus() {
   const view = await status.readValue();
@@ -22,6 +106,9 @@ byId('connect').onclick = async () => {
     show('Ouvre cette page en HTTPS dans Chrome sur Android.');
     return;
   }
+  submitted = false;
+  requestQR.hidden = true;
+  scan.hidden = true;
   byId('connect').disabled = true;
   let step = 'Recherche de la station';
   try {
@@ -31,6 +118,9 @@ byId('connect').onclick = async () => {
     });
     step = 'Connexion Bluetooth';
     device.addEventListener('gattserverdisconnected', () => {
+      stopCamera();
+      requestQR.hidden = true;
+      scan.hidden = true;
       form.hidden = true;
       form.style.display = 'none';
       show(submitted ? 'Bluetooth interrompu après l’envoi. Vérifie le réseau du Pi pour connaître le résultat.'
@@ -43,13 +133,23 @@ byId('connect').onclick = async () => {
     status = await service.getCharacteristic(uuid(2));
     step = 'Lecture de l’état de la station';
     const [version, action, state] = await readStatus();
-    if (version !== 'v1' || action !== 'wifi' || state !== 'ready') {
-      show('Démarre une nouvelle session de configuration sur le Pi.');
+    if (version !== 'v1' || action !== 'wifi') {
+      show('Cette version de la station ne prend pas en charge le Wi-Fi.');
       return;
     }
-    form.hidden = false;
-    form.style.display = 'grid';
-    show('Station connectée.');
+    if (state === 'ready' && !sessionCode) {
+      offerScan();
+    } else if (state === 'ready') {
+      showForm();
+      show('Station connectée.');
+    } else if (state === 'qr') {
+      offerScan();
+    } else if (state === 'busy') {
+      show('La station teste déjà un réseau Wi-Fi.');
+    } else {
+      requestQR.hidden = false;
+      show('Station connectée.');
+    }
   } catch (error) {
     show(step + ' — ' + error.name + ' : ' + error.message);
   } finally {
@@ -90,6 +190,8 @@ form.onsubmit = async event => {
       if (state !== 'busy') {
         show({ok: 'Le Pi est connecté au nouveau réseau.', 'test-ok': 'Transmission vérifiée en mode essai.',
           failed: 'Le Pi n’a pas pu appliquer le nouveau réseau.'}[state] || 'Résultat indisponible.');
+        form.hidden = true;
+        form.style.display = 'none';
         return;
       }
       await new Promise(resolve => setTimeout(resolve, 1000));
