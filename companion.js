@@ -10,7 +10,7 @@ if (/^[\w-]{43}$/.test(sessionCode)) {
   byId('code').closest('label').hidden = true;
   show('Code de session chargé depuis le QR.');
 }
-let command, status, submitted = false;
+let command, status, station, qrRequested = false, submitted = false;
 let cameraStream;
 const video = byId('camera');
 const requestQR = byId('request-qr');
@@ -33,6 +33,13 @@ function showForm() {
   form.style.display = 'grid';
 }
 
+async function openStation() {
+  const connection = station.gatt.connected ? station.gatt : await station.gatt.connect();
+  const service = await connection.getPrimaryService(serviceId);
+  command = await service.getCharacteristic(uuid(1));
+  status = await service.getCharacteristic(uuid(2));
+}
+
 function offerScan() {
   scan.hidden = false;
   show('Pointe la caméra vers le QR de la station.');
@@ -41,21 +48,16 @@ function offerScan() {
 requestQR.onclick = async () => {
   requestQR.disabled = true;
   try {
+    await openStation();
+    qrRequested = true;
     await command.writeValueWithResponse(Uint8Array.of(3));
-    show('Affichage du QR sur la station…');
-    for (let attempt = 0; attempt < 25; attempt++) {
-      const [, , state] = await readStatus();
-      if (state === 'ready') {
-        requestQR.hidden = true;
-        offerScan();
-        return;
-      }
-      if (state !== 'qr') break;
-      await new Promise(resolve => setTimeout(resolve, 500));
-    }
-    show('Le Pi n’a pas confirmé l’affichage du QR.');
+    requestQR.hidden = true;
+    offerScan();
+    show('Attends que le QR s’affiche sur la station, puis scanne-le.');
   } catch {
-    show('Impossible de demander le QR. Reconnecte la station.');
+    requestQR.hidden = false;
+    offerScan();
+    show('Si le QR est affiché, scanne-le. Sinon, redemande son affichage.');
   } finally {
     requestQR.disabled = false;
   }
@@ -107,6 +109,7 @@ byId('connect').onclick = async () => {
     return;
   }
   submitted = false;
+  qrRequested = false;
   requestQR.hidden = true;
   scan.hidden = true;
   byId('connect').disabled = true;
@@ -116,8 +119,13 @@ byId('connect').onclick = async () => {
       filters: [{services: [serviceId]}, {namePrefix: 'Station Météo'}, {namePrefix: 'Station'}],
       optionalServices: [serviceId],
     });
+    station = device;
     step = 'Connexion Bluetooth';
     device.addEventListener('gattserverdisconnected', () => {
+      if (qrRequested && !submitted) {
+        show('Tu peux scanner le QR. La page se reconnectera à l’envoi.');
+        return;
+      }
       stopCamera();
       requestQR.hidden = true;
       scan.hidden = true;
@@ -126,11 +134,7 @@ byId('connect').onclick = async () => {
       show(submitted ? 'Bluetooth interrompu après l’envoi. Vérifie le réseau du Pi pour connaître le résultat.'
         : 'Station déconnectée.');
     });
-    const connection = await device.gatt.connect();
-    step = 'Ouverture du service Bizanos';
-    const service = await connection.getPrimaryService(serviceId);
-    command = await service.getCharacteristic(uuid(1));
-    status = await service.getCharacteristic(uuid(2));
+    await openStation();
     step = 'Lecture de l’état de la station';
     const [version, action, state] = await readStatus();
     if (version !== 'v1' || action !== 'wifi') {
@@ -138,11 +142,13 @@ byId('connect').onclick = async () => {
       return;
     }
     if (state === 'ready' && !sessionCode) {
+      qrRequested = true;
       offerScan();
     } else if (state === 'ready') {
       showForm();
       show('Station connectée.');
     } else if (state === 'qr') {
+      qrRequested = true;
       offerScan();
     } else if (state === 'busy') {
       show('La station teste déjà un réseau Wi-Fi.');
@@ -177,6 +183,7 @@ form.onsubmit = async event => {
     const packet = new Uint8Array(nonce.length + encrypted.length);
     packet.set(nonce);
     packet.set(encrypted, nonce.length);
+    await openStation();
     for (let i = 0; i < packet.length; i += 19) {
       const chunk = packet.slice(i, i + 19);
       await command.writeValueWithResponse(Uint8Array.of(i === 0 ? 0 : i + 19 >= packet.length ? 2 : 1, ...chunk));
