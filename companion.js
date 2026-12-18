@@ -22,17 +22,25 @@ byId('connect').onclick = async () => {
     show('Ouvre cette page en HTTPS dans Chrome sur Android.');
     return;
   }
+  byId('connect').disabled = true;
+  let step = 'Recherche de la station';
   try {
-    const device = await navigator.bluetooth.requestDevice({filters: [{services: [serviceId]}]});
+    const device = await navigator.bluetooth.requestDevice({
+      filters: [{services: [serviceId]}, {namePrefix: 'Station Météo'}, {namePrefix: 'Station'}],
+      optionalServices: [serviceId],
+    });
+    step = 'Connexion Bluetooth';
     device.addEventListener('gattserverdisconnected', () => {
       form.hidden = true;
       form.style.display = 'none';
       show('Station déconnectée.');
     });
     const connection = await device.gatt.connect();
+    step = 'Ouverture du service Bizanos';
     const service = await connection.getPrimaryService(serviceId);
     command = await service.getCharacteristic(uuid(1));
     status = await service.getCharacteristic(uuid(2));
+    step = 'Lecture de l’état de la station';
     const [version, action, state] = await readStatus();
     if (version !== 'v1' || action !== 'wifi' || state !== 'ready') {
       show('Démarre une nouvelle session de configuration sur le Pi.');
@@ -41,8 +49,10 @@ byId('connect').onclick = async () => {
     form.hidden = false;
     form.style.display = 'grid';
     show('Station connectée.');
-  } catch {
-    show('Connexion impossible. Vérifie que le mode configuration est actif sur le Pi.');
+  } catch (error) {
+    show(step + ' — ' + error.name + ' : ' + error.message);
+  } finally {
+    byId('connect').disabled = false;
   }
 };
 
